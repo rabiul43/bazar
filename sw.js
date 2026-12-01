@@ -1,6 +1,6 @@
 /* বাজারের তালিকা — offline cache + update handling.
    To release an update: upload the new files, and change the number below (bazar-v19 -> bazar-v17). */
-var VERSION = "bazar-v22";
+var VERSION = "bazar-v23";
 var CORE = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-512-maskable.png", "icon-monochrome.png"];
 
 self.addEventListener("install", function (e) {

@@ -1418,13 +1418,26 @@ function matchName(nameToks,idx){
   var f=top.map(function(x){return(S.freq&&S.freq[x.id])||0}),mx=Math.max.apply(null,f),srt=f.slice().sort(function(a,b){return b-a});
   if(mx>0&&mx>(srt[1]||0))return{status:"ok",it:top[f.indexOf(mx)],cands:top,auto:1};
   return{status:"amb",cands:top.slice(0,8)}}
+function spAll(sp,o){var used=[],hit=0;sp.forEach(function(x){for(var k=0;k<o.tk.length;k++)if(!used[k]&&tokEq(x,o.tk[k])){used[k]=1;hit++;break}});return hit===sp.length}
+function nameKind(toks,idx){var sp=toks.map(pn),i;for(i=0;i<idx.length;i++)if(spAll(sp,idx[i]))return"full";return matchName(toks,idx).status==="new"?"new":"part"}
+/* "আলু পেঁয়াজ রসুন" (no pause, no comma) is one chunk of words. If it cannot be ONE item but splits cleanly into 2+ known items, make them separate rows. */
+function splitNames(g,idx){var t=g.name,n=t.length;if(n<2||nameKind(t,idx)==="full")return[g];
+  var dp=[{c:0,p:[]}],i,j,k,c;
+  for(i=0;i<n;i++){if(!dp[i])continue;
+    for(j=Math.min(n,i+4);j>i;j--){k=nameKind(t.slice(i,j),idx);
+      if(k==="full"||(k==="new"&&j===i+1)){c=dp[i].c+1;if(!dp[j]||c<dp[j].c)dp[j]={c:c,p:dp[i].p.concat([{k:k,t:t.slice(i,j)}])}}}}
+  if(!dp[n])return[g];
+  var full=dp[n].p.filter(function(x){return x.k==="full"}).length;if(full<2)return[g];
+  var out=[],cur=null;
+  dp[n].p.forEach(function(x){if(x.k==="new"&&cur&&cur.k==="new"){cur.t=cur.t.concat(x.t)}else{cur=x;out.push(x)}});
+  return out.map(function(x,ix){return{q:ix?null:g.q,u:ix?null:g.u,name:x.t,nf:false}})}
 function parseOrder(text,items){
   var idx=items.map(function(it){return{it:it,tk:it.n.split(/\s+/).map(pn)}}),rows=[];
   String(text).split(/[,،;\n।]+|\s+(?:আর|এবং|ও|তারপর)\s+/).forEach(function(seg){
     if(!seg||!seg.trim())return;
-    parseSeg(seg).forEach(function(g){
+    parseSeg(seg).forEach(function(g0){splitNames(g0,idx).forEach(function(g){
       var name=g.name.join(" "),m=matchName(g.name,idx);
-      rows.push({spoken:name,key:pn(name),q:g.q,u:g.u,status:m.status,it:m.it||null,cands:m.cands,auto:!!m.auto})})});
+      rows.push({spoken:name,key:pn(name),q:g.q,u:g.u,status:m.status,it:m.it||null,cands:m.cands,auto:!!m.auto})})})});
   return rows}
 
 /* ===== "today only" box ===== */
@@ -1461,8 +1474,8 @@ function tdRender(){
       +(off.length>1?'<button class="btn alt td-all" data-addall="1">সবগুলো আজকের জন্য যোগ করুন</button>':''):"");
   var amb=rows.filter(function(r){return r.status==="amb"}).length,
       ready=rows.filter(function(r){return r.status==="ok"||(r.status==="new"&&td.add[r.key])}).length,b=$("tdAdd");
-  b.disabled=!ready||amb>0;
-  b.textContent=amb?"আগে কোনটা চান বেছে নিন":(ready?"ঠিক আছে · "+bn(ready)+"টি":(off.length?"আগে ওপরের ‘＋’ চাপুন":"ঠিক আছে"))}
+  b.disabled=!ready;
+  b.textContent=amb?(ready?"ঠিক আছে · "+bn(ready)+"টি (বাছা বাকি "+bn(amb)+"টি বাদ)":"আগে কোনটা চান বেছে নিন"):(ready?"ঠিক আছে · "+bn(ready)+"টি":(off.length?"আগে ওপরের ‘＋’ চাপুন":"ঠিক আছে"))}
 
 function tdOpen(){td={sel:{},perm:{},skip:{},add:{},rows:[]};$("tdIn").value="";if(SR)micMsg("");tdRender();$("tdD").hidden=false;document.body.style.overflow="hidden"}
 function tdClose(){micStop();$("tdD").hidden=true;document.body.style.overflow=""}
@@ -1480,27 +1493,31 @@ function tdCommit(){
     qu=tdQty(r,it);S.q[it.id]=qu.q;if(r.u)S.u[it.id]=qu.u;added++});
   tdClose();draw();toast(bn(added)+"টি জিনিস তালিকায় যোগ হয়েছে")}
 /* --- microphone (Web Speech API, Bengali). The transcript goes into the same box, so the same parser and the same confirm screen handle it. --- */
-var SR=window.SpeechRecognition||window.webkitSpeechRecognition,mic={r:null,on:false,base:"",got:false,err:false};
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition,mic={r:null,on:false,want:false,idle:0,base:"",got:false,err:false};
 function micMsg(m,err){var e=$("tdSt");e.textContent=m||"";e.className="td-st"+(err?" err":"")}
 function micUi(on){mic.on=on;$("tdMic").setAttribute("aria-pressed",on);$("tdMicT").textContent=on?"শুনছি… বলুন (থামাতে চাপুন)":"চেপে বলুন"}
-function micStop(){if(mic.r){try{mic.r.onend=null;mic.r.abort()}catch(e){}}mic.r=null;if(mic.on)micUi(false)}
+function micStop(){mic.want=false;if(mic.r){try{mic.r.onend=null;mic.r.abort()}catch(e){}}mic.r=null;if(mic.on)micUi(false)}
 function micStart(){
   if(!SR)return;
   if(navigator.onLine===false)return micMsg("নেট নেই। কিবোর্ডের মাইক ব্যবহার করুন বা লিখুন।",true);
+  mic.want=true;mic.idle=0;micRun()}
+function micRun(){   /* one listening round; onend starts the next one until the person presses stop (so many names can be said one after another) */
   var r=new SR();r.lang="bn-BD";r.interimResults=true;r.continuous=false;r.maxAlternatives=1;
-  mic.r=r;mic.base=$("tdIn").value.replace(/\s+$/,"");mic.got=false;mic.err=false;
-  r.onstart=function(){micUi(true);micMsg("শুনছি… যেমন: দুই কেজি আলু, আধা কেজি পেঁয়াজ")};
+  mic.r=r;mic.base=$("tdIn").value.replace(/[\s,]+$/,"");mic.got=false;mic.err=false;
+  r.onstart=function(){micUi(true);micMsg("শুনছি… একটার পর একটা সব বলুন। শেষ হলে মাইক চাপুন")};
   r.onresult=function(e){var s="";for(var i=0;i<e.results.length;i++)s+=e.results[i][0].transcript+" ";s=s.trim();if(!s)return;mic.got=true;
     $("tdIn").value=(mic.base?mic.base+", ":"")+s;tdRender()};
-  r.onerror=function(e){mic.err=true;var c=e.error;
+  r.onerror=function(e){var c=e.error;if(c==="no-speech"||c==="aborted")return;mic.err=true;mic.want=false;
     micMsg(c==="not-allowed"||c==="service-not-allowed"?"মাইকের অনুমতি দিন (ব্রাউজার সেটিং থেকে)।":
-      c==="no-speech"?"কিছু শুনতে পাইনি। আবার চেপে বলুন।":
       c==="network"?"নেট নেই। কিবোর্ডের মাইক ব্যবহার করুন বা লিখুন।":
-      c==="audio-capture"?"মাইক পাওয়া যায়নি। নিচে লিখুন।":
-      c==="aborted"?"":"বোঝা যায়নি। আবার চেষ্টা করুন বা লিখুন।",c!=="aborted")};
-  r.onend=function(){micUi(false);mic.r=null;if(!mic.err){micMsg(mic.got?"ঠিক হলে নিচে “ঠিক আছে” চাপুন। আরও বলতে আবার মাইক চাপুন।":"কিছু শুনতে পাইনি। আবার চেপে বলুন।",!mic.got)}};
-  try{r.start()}catch(e){micUi(false);micMsg("মাইক চালু করা যায়নি। নিচে লিখুন।",true)}}
-if(SR){$("tdMic").onclick=function(){if(mic.on)micStop();else micStart()}}
+      c==="audio-capture"?"মাইক পাওয়া যায়নি। নিচে লিখুন।":"বোঝা যায়নি। আবার চেষ্টা করুন বা লিখুন।",true)};
+  r.onend=function(){mic.r=null;
+    if(mic.want&&!mic.err){if(mic.got)mic.idle=0;else mic.idle++;
+      if(mic.idle<2){setTimeout(function(){if(mic.want&&!mic.r)micRun()},150);return}
+      mic.want=false;micUi(false);micMsg("কিছু শুনতে পাইনি। আবার চেপে বলুন।",true);return}
+    micUi(false);if(!mic.err)micMsg("ঠিক হলে নিচে “ঠিক আছে” চাপুন। আরও বলতে আবার মাইক চাপুন।")};
+  try{r.start()}catch(e){mic.want=false;micUi(false);micMsg("মাইক চালু করা যায়নি। নিচে লিখুন।",true)}}
+if(SR){$("tdMic").onclick=function(){if(mic.on||mic.want)micStop();else micStart()}}
 else{$("tdMic").hidden=true;$("tdSt").textContent="এই ব্রাউজারে মাইক নেই। নিচের ঘরে লিখুন, অথবা কিবোর্ডের মাইক চাপুন।"}
 $("tdOpen").onclick=tdOpen;
 $("tdIn").oninput=tdRender;
